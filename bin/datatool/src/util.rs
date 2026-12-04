@@ -64,6 +64,14 @@ pub(crate) fn resolve_network(arg: Option<Network>) -> anyhow::Result<Network> {
     Ok(DEFAULT_NETWORK)
 }
 
+/// Parses `digits` as a `u64` and multiplies it by `factor`, failing on overflow.
+fn scale_amt(digits: &str, factor: u64, original: &str) -> anyhow::Result<u64> {
+    digits
+        .parse::<u64>()?
+        .checked_mul(factor)
+        .ok_or_else(|| anyhow::anyhow!("amount {original:?} overflows u64"))
+}
+
 /// Parses an abbreviated amount string.
 ///
 /// User may or may not use suffixes to denote the amount.
@@ -77,22 +85,22 @@ pub(crate) fn resolve_network(arg: Option<Network>) -> anyhow::Result<Network> {
 pub(crate) fn parse_abbr_amt(s: &str) -> anyhow::Result<u64> {
     // Thousand.
     if let Some(v) = s.strip_suffix("K") {
-        return Ok(v.parse::<u64>()? * 1000);
+        return scale_amt(v, 1_000, s);
     }
 
     // Million.
     if let Some(v) = s.strip_suffix("M") {
-        return Ok(v.parse::<u64>()? * 1_000_000);
+        return scale_amt(v, 1_000_000, s);
     }
 
     // Billion.
     if let Some(v) = s.strip_suffix("G") {
-        return Ok(v.parse::<u64>()? * 1_000_000_000);
+        return scale_amt(v, 1_000_000_000, s);
     }
 
     // Trillion, probably not necessary.
     if let Some(v) = s.strip_suffix("T") {
-        return Ok(v.parse::<u64>()? * 1_000_000_000_000);
+        return scale_amt(v, 1_000_000_000_000, s);
     }
 
     // Simple value.
@@ -206,5 +214,26 @@ mod tests {
 
         assert_eq!(predicate.id(), PredicateTypeId::Bip340Schnorr.as_u8());
         assert_eq!(predicate.condition(), &[1, 2, 3]);
+    }
+
+    #[test]
+    fn parse_abbr_amt_rejects_overflow() {
+        // u64::MAX = 18446744073709551615, so 18446744073709552K does not fit.
+        assert!(super::parse_abbr_amt("18446744073709552K").is_err());
+        assert!(super::parse_abbr_amt("18446744073710M").is_err());
+        assert!(super::parse_abbr_amt("18446744074G").is_err());
+        assert!(super::parse_abbr_amt("18446745T").is_err());
+    }
+
+    #[test]
+    fn parse_abbr_amt_accepts_valid_values() {
+        assert_eq!(super::parse_abbr_amt("5K").unwrap(), 5_000);
+        assert_eq!(super::parse_abbr_amt("2M").unwrap(), 2_000_000);
+        assert_eq!(super::parse_abbr_amt("3G").unwrap(), 3_000_000_000);
+        assert_eq!(super::parse_abbr_amt("4T").unwrap(), 4_000_000_000_000);
+        assert_eq!(
+            super::parse_abbr_amt("18446744073709551615").unwrap(),
+            u64::MAX
+        );
     }
 }
